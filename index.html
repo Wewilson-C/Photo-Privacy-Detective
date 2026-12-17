@@ -19,13 +19,18 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;background:var(--sof
 #cv{display:block;width:auto;height:auto;max-width:100%;margin:0 auto;touch-action:pan-y pinch-zoom}
 @media(max-width:600px){body{padding:16px 12px 36px}.row button{flex:1 1 auto}}
 .warn{color:var(--warn)}[hidden]{display:none!important}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.cell{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.cell select,#colorBtn{width:100%;height:44px}
+.row #swatches button{flex:0 0 44px}
+#status{font-weight:600;scroll-margin-top:12px}#status:not(:empty){padding:10px 12px;background:var(--soft);border-radius:8px}
 </style>
 </head>
 <body>
 <h1>照片隱私偵探</h1>
 <p class="mute">發文前，先把不想公開的內容遮起來。照片只在你的瀏覽器裡處理，不會上傳。</p>
 <label class="pick primary">選擇照片<input id="file" type="file" accept="image/*,.heic,.heif"></label>
-<p id="status" role="status"></p>
+<p id="loadStatus" role="status"></p>
 
 <main id="app" hidden>
 <h2>塗掉敏感資訊</h2>
@@ -39,17 +44,17 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;background:var(--sof
 <label><input type="checkbox" id="kText"> 文字</label>
 <label><input type="checkbox" id="kFace"> 人臉</label>
 </div>
-<p id="keyRow"><label>只遮這些文字<br><input id="key" placeholder="例如：王小明、0912" style="font:inherit;box-sizing:border-box;width:100%;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label><span class="mute">多組用逗號分開；留白代表遮所有偵測到的文字。</span></p>
+<p id="keyRow" hidden><label>只遮這些文字<br><input id="key" placeholder="例如：王小明、0912" style="font:inherit;box-sizing:border-box;width:100%;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label><span class="mute">多組用逗號分開；留白代表遮所有偵測到的文字。</span></p>
 
-<div class="row">
-<label>遮擋樣式 <select id="style"><option value="solid">實心色塊</option><option value="sticker">貼圖</option><option value="mosaic">馬賽克</option><option value="blur">模糊</option></select></label>
+<div class="tools">
+<label class="cell">遮擋樣式<select id="style"><option value="solid">實心色塊</option><option value="sticker">貼圖</option><option value="mosaic">馬賽克</option><option value="blur">模糊</option></select></label>
+<div id="colors" class="cell">色塊顏色<button id="colorBtn" aria-label="選擇色塊顏色" aria-expanded="false" style="background:#111111"></button></div>
+<div id="palette" class="row" hidden style="grid-column:1/-1;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft)"><span id="swatches" class="row" style="margin:0"></span><label>自訂 <input type="color" id="color" value="#111111" style="width:56px;height:44px"></label></div>
 <button id="del" aria-pressed="false">刪除指定框</button>
 <button id="clear">清除全部</button>
 </div>
-<div id="colors" class="row">色塊顏色
-<button id="colorBtn" aria-label="選擇色塊顏色" aria-expanded="false" style="width:56px;background:#111111"></button>
-<div id="palette" class="row" hidden style="flex-basis:100%;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft)"><span id="swatches" class="row" style="margin:0"></span><label>自訂 <input type="color" id="color" value="#111111" style="width:56px;height:44px"></label></div></div>
 <p id="weak" class="warn" hidden>馬賽克和模糊可能被還原；重要資訊請用實心色塊。</p>
+<p id="status" role="status"></p>
 <div id="stage"><canvas id="cv"></canvas></div>
 <p class="mute">自動偵測可能漏抓；下載前請檢查照片，必要時手動補框。</p>
 <div class="row"><button id="save" class="primary">下載乾淨版</button></div>
@@ -61,7 +66,7 @@ const MOBILE=matchMedia('(pointer:coarse)').matches;
 const CDN='https://cdn.jsdelivr.net/npm/';
 let img=null,boxes=[],mode='auto',drag=null,job=0,busy=false,selectedBox=null;
 const stage=$('stage');
-const say=t=>$('status').textContent=t;
+const say=t=>{const hidden=$('app').hidden;$('loadStatus').textContent=hidden?t:'';$('status').textContent=hidden?'':t};
 const loaded={};
 function load(path){
   return loaded[path]||(loaded[path]=new Promise((ok,no)=>{
@@ -85,7 +90,7 @@ $('file').onchange=async e=>{
     img=im;boxes=[];selectedBox=null;setDeleting(false);
     const k=Math.min(1,4096/Math.max(im.naturalWidth,im.naturalHeight));
     cv.width=Math.round(im.naturalWidth*k);cv.height=Math.round(im.naturalHeight*k);
-    $('app').hidden=false;setMode(mode);selectedBox=null;draw();say('');
+    $('app').hidden=false;say('');setMode(mode);selectedBox=null;draw();say('');
   }catch(_){if(my===job)say('這張照片打不開，請改用 JPG 或 PNG。')}
 };
 function decode(blob){
@@ -94,10 +99,10 @@ function decode(blob){
 }
 function setMode(m){
   mode=m;$('auto').setAttribute('aria-pressed',m==='auto');$('manual').setAttribute('aria-pressed',m==='manual');
-  $('scan').hidden=$('kinds').hidden=m!=='auto';$('keyRow').hidden=m!=='auto';
+  $('scan').hidden=$('kinds').hidden=m!=='auto';$('keyRow').hidden=m!=='auto'||!$('kText').checked;
 
 }
-$('key').oninput=()=>{if($('key').value.trim())$('kText').checked=true};
+$('kText').onchange=()=>setMode(mode);
 $('auto').onclick=()=>setMode('auto');$('manual').onclick=()=>setMode('manual');
 
 function paint(b){
@@ -318,14 +323,15 @@ $('scan').onclick=async()=>{
   const wantPlate=$('kPlate').checked,wantText=$('kText').checked,wantFace=$('kFace').checked;
   if(!wantPlate&&!wantText&&!wantFace)return say('請至少勾選一個要找的項目。');
   busy=true;$('scan').disabled=true;
+  say('準備偵測中…');$('status').scrollIntoView({behavior:'smooth',block:'start'});
   const my=job,errors=[];
   boxes=boxes.filter(b=>!b.label);draw();
   if(wantFace)try{
     say('偵測人臉中…');
     await load('@vladmandic/face-api@1.7.13/dist/face-api.js');
     await faceapi.nets.ssdMobilenetv1.loadFromUri(CDN+'@vladmandic/face-api@1.7.13/model/');
-    const[c,k]=copy(MOBILE?2000:3000),n=MOBILE?2:3,faces=[];
-    const options=new faceapi.SsdMobilenetv1Options({minConfidence:.35});
+    const[c,k]=copy(MOBILE?2000:3000),n=4,faces=[];
+    const options=new faceapi.SsdMobilenetv1Options({minConfidence:.3});
     const scan=async(src,ox,oy)=>(await faceapi.detectAllFaces(src,options)).forEach(({box:b,score})=>faces.push({x:b.x+ox,y:b.y+oy,w:b.width,h:b.height,score}));
     await scan(c,0,0);
     const tw=Math.round(c.width/n*1.3),th=Math.round(c.height/n*1.3),part=document.createElement('canvas');
@@ -344,7 +350,7 @@ $('scan').onclick=async()=>{
     found.forEach(b=>add(b.x/k,b.y/k,b.w/k,b.h/k,'車牌？',.12));
     white=found.length;draw();
   }
-  if(wantText||(wantPlate&&(!white||$('key').value.trim()))){
+  if(wantText||(wantPlate&&(!white))){
     let worker;
     try{
       say('辨識中，可能需要一分鐘…');
@@ -421,7 +427,7 @@ $('scan').onclick=async()=>{
           }
         }
         const clean=t=>t.toUpperCase().replace(/[\s\p{P}]/gu,'');
-        const keys=$('key').value.split(/[,，、]/).map(clean).filter(Boolean);
+        const keys=(wantText?$('key').value:'').split(/[,，、]/).map(clean).filter(Boolean);
         if(keys.length){
           const hits=[],used=[];
           // 兩種模式讀到同一行時只採用一次，優先用分段對得上的結果
