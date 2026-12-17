@@ -21,7 +21,9 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;background:var(--sof
 .warn{color:var(--warn)}[hidden]{display:none!important}
 .tools{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .cell{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
-.cell select,#colorBtn{width:100%;height:44px}
+.stylerow{grid-column:1/-1;display:flex;gap:10px;align-items:flex-end}
+.stylerow label{flex:1}.cell select{width:100%;height:44px}
+#colors{align-items:center}.row #colorBtn,#colorBtn{width:44px;height:44px;padding:0;flex:none;border:2px solid var(--line)}
 .row #swatches button{flex:0 0 44px}
 #status{font-weight:600;scroll-margin-top:12px}#status:not(:empty){padding:10px 12px;background:var(--soft);border-radius:8px}
 </style>
@@ -47,8 +49,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;background:var(--sof
 <p id="keyRow" hidden><label>只遮這些文字<br><input id="key" placeholder="例如：王小明、0912" style="font:inherit;box-sizing:border-box;width:100%;min-height:44px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label><span class="mute">多組用逗號分開；留白代表遮所有偵測到的文字。</span></p>
 
 <div class="tools">
-<label class="cell">遮擋樣式<select id="style"><option value="solid">實心色塊</option><option value="sticker">貼圖</option><option value="mosaic">馬賽克</option><option value="blur">模糊</option></select></label>
-<div id="colors" class="cell">色塊顏色<button id="colorBtn" aria-label="選擇色塊顏色" aria-expanded="false" style="background:#111111"></button></div>
+<div class="stylerow"><label class="cell">遮擋樣式<select id="style"><option value="solid">實心色塊</option><option value="sticker">貼圖</option><option value="mosaic">馬賽克</option><option value="blur">模糊</option></select></label>
+<div id="colors" class="cell">色塊顏色<button id="colorBtn" aria-label="選擇色塊顏色" aria-expanded="false" style="background:#111111"></button></div></div>
 <div id="palette" class="row" hidden style="grid-column:1/-1;margin:0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft)"><span id="swatches" class="row" style="margin:0"></span><label>自訂 <input type="color" id="color" value="#111111" style="width:56px;height:44px"></label></div>
 <button id="del" aria-pressed="false">刪除指定框</button>
 <button id="clear">清除全部</button>
