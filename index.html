@@ -15,7 +15,12 @@ button,.pick,select{font:inherit;min-height:44px;padding:8px 14px;border:1px sol
 .pick input{position:absolute;opacity:0;width:1px}.pick:focus-within{outline:3px solid var(--main)}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}
 dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;background:var(--soft);padding:14px;border-radius:8px;margin:0}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
-canvas{display:block;max-width:100%;height:auto;margin:auto;border:1px solid var(--line)}
+#stage{position:relative;width:100%;height:min(68vh,680px);min-height:320px;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--soft);touch-action:none;overscroll-behavior:contain}
+#cv{position:absolute;left:0;top:0;display:block;max-width:none;height:auto;margin:0;transform-origin:0 0;will-change:transform;touch-action:none}
+#viewTools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+#viewTools button{min-width:48px}
+#viewStatus{font-size:.85rem;color:var(--mute)}
+@media(max-width:600px){body{padding:16px 12px 36px}.row button{flex:1 1 auto}#stage{height:58vh;min-height:300px}}
 .warn{color:var(--warn)}[hidden]{display:none!important}
 </style>
 </head>
@@ -49,8 +54,16 @@ canvas{display:block;max-width:100%;height:auto;margin:auto;border:1px solid var
 <span id="swatches" class="row"></span></div>
 <p id="weak" class="warn" hidden>馬賽克和模糊有可能被推測還原，文字和車牌建議改用實心色塊。</p>
 <details id="seenBox" hidden><summary>查看網站讀到的文字</summary><pre id="seen" style="white-space:pre-wrap"></pre></details>
-<canvas id="cv"></canvas>
-<p class="mute">下載前請放大看一次：反光、制服、背景招牌也可能透露資訊，自動偵測會漏抓。</p>
+<div id="viewTools" aria-label="圖片檢視工具">
+<button id="zoomOut" type="button" aria-label="縮小圖片">－</button>
+<button id="zoomIn" type="button" aria-label="放大圖片">＋</button>
+<button id="zoomReset" type="button">重設大小</button>
+<button id="panMode" type="button" aria-pressed="false">移動畫面</button>
+<span id="viewStatus">100%</span>
+</div>
+<div id="stage"><canvas id="cv"></canvas></div>
+<p class="mute">手機：雙指縮放／移動圖片；選擇「手動框選」後單指拖曳標記。也可開啟「移動畫面」以單指移動放大的照片。電腦：使用滑鼠滾輪縮放。</p>
+<p class="mute">下載前請放大檢查：反光、制服、背景招牌也可能透露資訊，自動偵測會漏抓。</p>
 <div class="row"><button id="save" class="primary">下載乾淨版</button></div>
 </main>
 
@@ -58,6 +71,10 @@ canvas{display:block;max-width:100%;height:auto;margin:auto;border:1px solid var
 const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d');
 const CDN='https://cdn.jsdelivr.net/npm/';
 let img=null,boxes=[],mode='auto',drag=null,job=0,busy=false;
+const stage=$('stage');
+let baseW=0,baseH=0,zoom=1,panX=0,panY=0,panMode=false;
+const pointers=new Map();
+let gesture=null;
 const say=t=>$('status').textContent=t;
 const loaded={};
 function load(path){
@@ -82,7 +99,7 @@ $('file').onchange=async e=>{
     img=im;boxes=[];setDeleting(false);$('seenBox').hidden=true;
     const k=Math.min(1,4096/Math.max(im.naturalWidth,im.naturalHeight));
     cv.width=Math.round(im.naturalWidth*k);cv.height=Math.round(im.naturalHeight*k);
-    $('app').hidden=false;setMode(mode);draw();say('');
+    $('app').hidden=false;setMode(mode);fitImageToStage();draw();say('');
   }catch(_){if(my===job)say('這張照片打不開，請改用 JPG 或 PNG。')}
 };
 function decode(blob){
@@ -92,7 +109,7 @@ function decode(blob){
 function setMode(m){
   mode=m;$('auto').setAttribute('aria-pressed',m==='auto');$('manual').setAttribute('aria-pressed',m==='manual');
   $('scan').hidden=$('kinds').hidden=m!=='auto';$('keyRow').hidden=m!=='auto';cv.style.touchAction=m==='manual'?'none':'auto';
-  $('hint').textContent=m==='auto'?'按「開始偵測」找勾選的項目。點框可以取消或恢復。第一次需下載辨識元件，請稍候。':'在照片上拖曳畫出要遮的範圍。點一下框可以取消或恢復。';
+  $('hint').textContent=m==='auto'?'按「開始偵測」找勾選的項目。點框可以取消或恢復。第一次需下載辨識元件，請稍候。':'拖曳框選要遮蔽的範圍；手機可用雙指縮放與移動，或開啟「移動畫面」。點一下既有框可取消／恢復。';
 }
 $('key').oninput=()=>{if($('key').value.trim())$('kText').checked=true};
 $('auto').onclick=()=>setMode('auto');$('manual').onclick=()=>setMode('manual');
@@ -132,24 +149,100 @@ $('color').oninput=()=>{if(img)draw()};
   b.onclick=()=>{$('color').value=c;if(img)draw()};$('swatches').append(b)});
 $('clear').onclick=()=>{boxes=[];draw()};
 
+function applyView(){
+  cv.style.width=baseW+'px';cv.style.height=baseH+'px';
+  cv.style.transform=`translate(${panX}px,${panY}px) scale(${zoom})`;
+  $('viewStatus').textContent=Math.round(zoom*100)+'%';
+}
+function fitImageToStage(){
+  if(!img)return;
+  const sw=stage.clientWidth||600,sh=stage.clientHeight||400;
+  const fit=Math.min(sw/cv.width,sh/cv.height,1);
+  baseW=Math.max(1,cv.width*fit);baseH=Math.max(1,cv.height*fit);
+  zoom=1;panX=(sw-baseW)/2;panY=(sh-baseH)/2;applyView();
+}
+function setZoom(next,cx=stage.clientWidth/2,cy=stage.clientHeight/2){
+  const old=zoom;zoom=Math.max(1,Math.min(6,next));
+  const ratio=zoom/old;
+  panX=cx-(cx-panX)*ratio;panY=cy-(cy-panY)*ratio;
+  applyView();
+}
+$('zoomIn').onclick=()=>setZoom(zoom*1.25);
+$('zoomOut').onclick=()=>setZoom(zoom/1.25);
+$('zoomReset').onclick=()=>fitImageToStage();
+$('panMode').onclick=()=>{
+  panMode=!panMode;
+  $('panMode').setAttribute('aria-pressed',String(panMode));
+  $('panMode').textContent=panMode?'結束移動畫面':'移動畫面';
+};
+window.addEventListener('resize',()=>{if(img)fitImageToStage()});
+stage.addEventListener('wheel',e=>{
+  if(!img)return;e.preventDefault();
+  const r=stage.getBoundingClientRect();
+  setZoom(zoom*(e.deltaY<0?1.12:1/1.12),e.clientX-r.left,e.clientY-r.top);
+},{passive:false});
+
 const pos=e=>{const r=cv.getBoundingClientRect();return[
   Math.max(0,Math.min(cv.width,(e.clientX-r.left)*cv.width/r.width)),
   Math.max(0,Math.min(cv.height,(e.clientY-r.top)*cv.height/r.height))]};
+const stagePoint=e=>{const r=stage.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
 const hit=([x,y])=>[...boxes].reverse().find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
-let start=null;
-cv.onpointerdown=e=>{start=pos(e);if(mode==='manual')cv.setPointerCapture(e.pointerId)};
-cv.onpointermove=e=>{
-  if(!start||mode!=='manual'||deleting)return;const p=pos(e);
-  drag={x:Math.min(p[0],start[0]),y:Math.min(p[1],start[1]),w:Math.abs(p[0]-start[0]),h:Math.abs(p[1]-start[1]),on:true};draw();
-};
-cv.onpointerup=e=>{
-  if(!start)return;const min=8*cv.width/cv.clientWidth,p=pos(e);
+let start=null,drawStart=null,lastPan=null;
+stage.addEventListener('pointerdown',e=>{
+  if(!img)return;
+  stage.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,stagePoint(e));
+  if(pointers.size===2){
+    start=null;drag=null;draw();
+    const pts=[...pointers.values()];
+    gesture={type:'pinch',distance:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),zoom,
+      midX:(pts[0].x+pts[1].x)/2,midY:(pts[0].y+pts[1].y)/2,panX,panY};
+    return;
+  }
+  if(pointers.size>2)return;
+  const p=stagePoint(e);
+  if(panMode||(zoom>1&&e.button===1)){lastPan=p;gesture={type:'pan'};return}
+  if(!panMode){start=pos(e);drawStart=p;}
+});
+stage.addEventListener('pointermove',e=>{
+  if(!pointers.has(e.pointerId))return;
+  pointers.set(e.pointerId,stagePoint(e));
+  if(pointers.size>=2&&gesture?.type==='pinch'){
+    const pts=[...pointers.values()].slice(0,2);
+    const dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    const midX=(pts[0].x+pts[1].x)/2,midY=(pts[0].y+pts[1].y)/2;
+    const next=Math.max(1,Math.min(6,gesture.zoom*dist/Math.max(1,gesture.distance)));
+    const ratio=next/gesture.zoom;
+    zoom=next;panX=midX-(gesture.midX-gesture.panX)*ratio;panY=midY-(gesture.midY-gesture.panY)*ratio;
+    applyView();return;
+  }
+  if(gesture?.type==='pan'&&lastPan){
+    const p=stagePoint(e);panX+=p.x-lastPan.x;panY+=p.y-lastPan.y;lastPan=p;applyView();return;
+  }
+  if(!start||mode!=='manual'||deleting)return;
+  const p=pos(e);
+  drag={x:Math.min(p[0],start[0]),y:Math.min(p[1],start[1]),w:Math.abs(p[0]-start[0]),h:Math.abs(p[1]-start[1]),on:true};
+  draw();
+});
+function finishPointer(e){
+  if(!pointers.has(e.pointerId))return;
+  const wasMulti=pointers.size>1;
+  pointers.delete(e.pointerId);
+  if(pointers.size<2&&gesture?.type==='pinch')gesture=null;
+  if(wasMulti){start=drawStart=drag=lastPan=null;draw();return}
+  if(gesture?.type==='pan'){gesture=null;lastPan=null;return}
+  if(!start){drawStart=null;return}
+  const p=pos(e),min=4*cv.width/Math.max(1,cv.clientWidth);
   if(deleting){const b=hit(p);if(b)boxes.splice(boxes.indexOf(b),1)}
   else if(drag&&drag.w>min&&drag.h>min)boxes.push(drag);
-  else if(Math.hypot(p[0]-start[0],p[1]-start[1])<min){const b=hit(p);if(b)b.on=!b.on}
-  start=drag=null;draw();
-};
-cv.onpointercancel=()=>{start=drag=null;draw()};
+  else if(drawStart&&Math.hypot(e.clientX-(cv.getBoundingClientRect().left+(start[0]/cv.width)*cv.getBoundingClientRect().width),
+    e.clientY-(cv.getBoundingClientRect().top+(start[1]/cv.height)*cv.getBoundingClientRect().height))<10){
+    const b=hit(p);if(b)b.on=!b.on;
+  }
+  start=drawStart=drag=null;draw();
+}
+stage.addEventListener('pointerup',finishPointer);
+stage.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);start=drawStart=drag=lastPan=null;gesture=null;draw()});
 
 // 回傳一行裡每個可比對字元的左右位置；用標點造成的空白分段，避免誤差累積
 function locate(text,b,d,W){
@@ -273,13 +366,13 @@ $('scan').onclick=async()=>{
     say('偵測人臉中…');
     await load('@vladmandic/face-api@1.7.13/dist/face-api.js');
     await faceapi.nets.ssdMobilenetv1.loadFromUri(CDN+'@vladmandic/face-api@1.7.13/model/');
-    const[c,k]=copy(1600);
+    const[c,k]=copy(1800);
     const found=await faceapi.detectAllFaces(c,new faceapi.SsdMobilenetv1Options({minConfidence:.35}));
     if(my===job){found.forEach(({box:b})=>add(b.x/k,b.y/k,b.width/k,b.height/k,'人臉',.15));draw()}
   }catch(_){errors.push('人臉')}
   let white=0;
   if(wantPlate){
-    const[c,k]=copy(1200);
+    const[c,k]=copy(1500);
     const found=findWhitePlates(c.getContext('2d').getImageData(0,0,c.width,c.height).data,c.width,c.height);
     found.forEach(b=>add(b.x/k,b.y/k,b.w/k,b.h/k,'車牌？',.12));
     white=found.length;draw();
@@ -291,7 +384,7 @@ $('scan').onclick=async()=>{
       await load('tesseract.js@5.1.1/dist/tesseract.min.js');
       worker=await Tesseract.createWorker(wantText?['chi_tra','eng']:['eng']);
       // 小圖放大並轉灰階，再用兩種版面模式各讀一次
-      const k=Math.min(3,2400/Math.max(cv.width,cv.height)),c=document.createElement('canvas');
+      const k=Math.min(3,2600/Math.max(cv.width,cv.height)),c=document.createElement('canvas');
       c.width=Math.round(cv.width*k);c.height=Math.round(cv.height*k);
       const g=c.getContext('2d');g.drawImage(img,0,0,c.width,c.height);
       const px=g.getImageData(0,0,c.width,c.height),d=px.data;
